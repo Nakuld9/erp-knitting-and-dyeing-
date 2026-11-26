@@ -23,6 +23,11 @@ class AuditLog(Base):
     action: Mapped[str] = mapped_column(String(60), index=True)       # CREATE/UPDATE/POST/REVERSE/LOGIN
     entity: Mapped[str] = mapped_column(String(60), index=True)       # table / domain object
     entity_id: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    # First-class tenant attribution (Stage 7C). Nullable: historical rows predate these
+    # columns and are never back-filled with inferred values. Company attribution also
+    # remains inside ``detail`` for backward compatibility.
+    company_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True, index=True)
+    factory_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True, index=True)
     detail: Mapped[str | None] = mapped_column(Text, nullable=True)   # JSON string of before/after
 
 
