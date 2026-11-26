@@ -47,6 +47,8 @@ from app.api.routes import (
     trading,
     trading_dispatch,
     trading_invoice,
+    trading_reports,
+    trading_returns,
     trading_purchase,
     trading_sales,
     yarn_sales,
@@ -103,6 +105,8 @@ app.include_router(trading_purchase.router)
 app.include_router(trading_sales.router)
 app.include_router(trading_dispatch.router)
 app.include_router(trading_invoice.router)
+app.include_router(trading_returns.router)
+app.include_router(trading_reports.router)
 app.include_router(yarn_sales.router)
 app.include_router(opening.router)
 app.include_router(opening_reconciliation.router)

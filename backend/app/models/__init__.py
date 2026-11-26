@@ -69,6 +69,16 @@ from app.models.trading import (  # noqa: F401
     TradingAllocationStatus,
     TradingDispatchInvoiceAllocation,
 )
+from app.models.trading_returns import (  # noqa: F401
+    PurchaseReturnReason,
+    SalesReturnDisposition,
+    TradingPurchaseReturn,
+    TradingPurchaseReturnFifoAllocation,
+    TradingPurchaseReturnLine,
+    TradingReturnStatus,
+    TradingSalesReturn,
+    TradingSalesReturnLine,
+)
 from app.models.yarn_sales import (  # noqa: F401
     YarnSOStatus,
     YarnSalesOrder,
