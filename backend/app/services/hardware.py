@@ -165,6 +165,43 @@ def ingest_knitting_logs(db: Session, company_id: uuid.UUID, logs: list[Knitting
     return {"created": created, "skipped": skipped, "failed": failed}
 
 
+# ------------------------- stale-telemetry detection ------------------------
+
+def telemetry_health(db: Session, company_id: uuid.UUID, *, stale_after_minutes: int = 30,
+                     machine_type: str = "KNITTING") -> list[dict]:
+    """Per-machine telemetry freshness, derived purely from stored logs.
+
+    For each machine of ``machine_type`` in the company, report the most recent log time,
+    minutes since, and a freshness verdict (FRESH / STALE / NO_DATA). This is read-only
+    monitoring evidence — it performs no inventory, accounting or production side-effects —
+    and needs no supplier connection; it lets a supervisor see a machine that has stopped
+    reporting (gateway down, outage) without waiting on a push. Timezone-aware throughout.
+    """
+    now = datetime.now(timezone.utc)
+    machines = db.execute(select(Machine).where(
+        Machine.company_id == company_id, Machine.machine_type == machine_type)
+        .order_by(Machine.code)).scalars().all()
+    rows = []
+    for m in machines:
+        last = db.execute(select(func.max(KnittingMachineLog.log_time)).where(
+            KnittingMachineLog.company_id == company_id,
+            KnittingMachineLog.machine_id == m.id)).scalar()
+        if last is None:
+            rows.append({"machine": m.code, "machine_id": str(m.id), "last_log_time": None,
+                         "minutes_since": None, "status": "NO_DATA"})
+            continue
+        if last.tzinfo is None:
+            last = last.replace(tzinfo=timezone.utc)
+        minutes = (now - last).total_seconds() / 60.0
+        rows.append({
+            "machine": m.code, "machine_id": str(m.id),
+            "last_log_time": last.isoformat(),
+            "minutes_since": round(minutes, 1),
+            "status": "STALE" if minutes > stale_after_minutes else "FRESH",
+        })
+    return rows
+
+
 # ------------------------------ summary ------------------------------------
 
 def knitting_machine_summary(db: Session, company_id: uuid.UUID, *, machine_id=None) -> list[dict]:

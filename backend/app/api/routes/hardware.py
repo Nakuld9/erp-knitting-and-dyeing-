@@ -148,3 +148,11 @@ def simulate_knitting(payload: SimKnitIn, db: Session = Depends(get_company_db),
 @router.get("/knitting-summary")
 def knitting_summary(db: Session = Depends(get_company_db), user: User = Depends(require_permission("report.read"))):
     return _s(hardware.knitting_machine_summary(db, user.company_id))
+
+
+@router.get("/telemetry-health")
+def telemetry_health(stale_after_minutes: int = 30, db: Session = Depends(get_company_db),
+                     user: User = Depends(require_permission("report.read"))):
+    """Per-machine telemetry freshness (FRESH/STALE/NO_DATA). Read-only monitoring; no
+    side-effects. Lets a supervisor spot a machine whose gateway has stopped reporting."""
+    return _s(hardware.telemetry_health(db, user.company_id, stale_after_minutes=stale_after_minutes))
