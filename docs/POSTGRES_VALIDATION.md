@@ -11,6 +11,11 @@ programme on your own infrastructure.
 
 ---
 
+> **Note (Stage 7, 2026-11-26):** Sections 1–7 below are the original Phase-14
+> evidence, captured when head was `0013`. The current head is `0038`. For the
+> validated migration path through `0038` — including a PostgreSQL-specific
+> long-revision fix — see **§8** at the end of this document.
+
 ## 1. Incremental migrations on PostgreSQL
 
 `alembic upgrade head` on a fresh PostgreSQL database applies `0001`→`0013` and
@@ -179,3 +184,53 @@ PostgreSQL; the accounting work added no new migration.
 - Load/performance testing and the production database-per-company cutover —
   Phase 15/16 on your infrastructure. (Backup/restore is now drilled on real
   PostgreSQL — §6c — but should be rehearsed on your own infrastructure too.)
+
+---
+
+## 8. Stage 7 — migration path validated through `0038` (long-revision fix)
+
+**Date:** 2026-11-26 · **Engine:** PostgreSQL 16 (throwaway cluster, trust auth, unix socket).
+
+### 8.1 Defect found and fixed
+
+A fresh `alembic upgrade head` on PostgreSQL **failed at revision `0036`** with
+`StringDataRightTruncation (value too long for type character varying(32))`. Cause:
+Alembic creates `alembic_version.version_num` as `VARCHAR(32)`, but the revision id
+`0036_opening_reconciliation_foundation` is **38 characters**. SQLite does not enforce
+the declared length, so the default test suite never exposed this; the PG concurrency
+tests also missed it because they build schema via `create_all`, not Alembic.
+
+**Fix (forward-compatible, no history rewrite, no revision rename):**
+`alembic/env.py` now calls `app/core/alembic_support.ensure_wide_version_column()` on the
+live connection before running migrations. On PostgreSQL it widens an existing
+`alembic_version.version_num` to `VARCHAR(255)`, or pre-creates the version table with a
+`VARCHAR(255)` column so Alembic adopts it. It is a no-op on SQLite. Regression tests:
+`tests/test_pg_migration_longrev.py` (a dialect-agnostic invariant that every revision id
+fits the column width, plus two `PG_TEST_URL`-gated tests exercising the create/alter
+branches).
+
+### 8.2 Validation results (freshly executed, real PostgreSQL)
+
+| Check | Result |
+|---|---|
+| Fresh DB `alembic upgrade head` | **PASS** — 38 upgrades, `alembic current = 0038_trading_returns`, `version_num` = `VARCHAR(255)` |
+| Existing DB with pre-fix `VARCHAR(32)` column, `upgrade head` | **PASS** — column widened 32→255, upgrades to `0038` |
+| `downgrade -1` (`0038`→`0037`) then `upgrade head` | **PASS** — returns to `0038` |
+| Real company provisioning `provision_company_database()` (migrate + seed + register) | **PASS** — company DB at `0038`, 101 chart-of-accounts rows seeded, control registry row written |
+| SQLite `alembic upgrade head` (regression) | **PASS** — unaffected, head `0038` |
+| Single migration head | **PASS** — `0038_trading_returns (head)`, linear graph |
+
+No `create_all()` shortcut was used to claim migration success; all results above are from
+the real `alembic`/provisioning code path.
+
+### 8.3 Reproduce
+
+```bash
+PGBIN=/usr/lib/postgresql/16/bin ; SOCK=/tmp/pgtest/sock
+su postgres -c "$PGBIN/createdb -h $SOCK -p 54329 -U erp fresh_db"
+cd backend
+DATABASE_URL="postgresql+psycopg2://erp@/fresh_db?host=$SOCK&port=54329" .venv/bin/alembic upgrade head
+# → 0038_trading_returns; version_num is VARCHAR(255)
+PG_TEST_URL="postgresql+psycopg2://erp@/erp_test?host=$SOCK&port=54329" \
+  .venv/bin/pytest tests/test_pg_migration_longrev.py
+```

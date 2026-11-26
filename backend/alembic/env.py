@@ -11,6 +11,7 @@ from logging.config import fileConfig
 from alembic import context
 from sqlalchemy import engine_from_config, pool
 
+from app.core.alembic_support import ensure_wide_version_column
 from app.core.config import settings
 from app.models import Base  # noqa: F401 - imports register all models
 
@@ -42,6 +43,10 @@ def run_migrations_online() -> None:
         poolclass=pool.NullPool,
     )
     with connectable.connect() as connection:
+        # Ensure the version-tracking column can hold long revision ids before Alembic
+        # creates/stamps it (fresh PostgreSQL otherwise truncates at VARCHAR(32)).
+        ensure_wide_version_column(connection)
+        connection.commit()
         context.configure(connection=connection, target_metadata=target_metadata, compare_type=True)
         with context.begin_transaction():
             context.run_migrations()
