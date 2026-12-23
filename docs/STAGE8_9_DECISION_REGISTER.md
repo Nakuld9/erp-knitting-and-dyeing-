@@ -42,3 +42,17 @@ Items Stage 8/9 **cannot** self-certify. Nothing here is approved; each blocks a
 
 **No assumption here is an approval.** Engineering can prepare evidence (costing worked
 examples, reconciliation output, variance reports, audit exports) to support each decision.
+
+## E. Added by the CFO review (evidence-backed; see CFO_* docs)
+
+| # | Item | Why | Decision-maker | Blocks |
+|---|---|---|---|---|
+| CFO1 | **Posting-enabled gate** — approve adding a company-level switch (off by default) so no event posts until explicitly enabled; today only trading/yarn are fail-closed, manufacturing/GST/payroll post on developer defaults (F-GL-1) | Prevents booking to CA-unapproved accounts | CA + management | Posting |
+| CFO2 | **Conversion-accrual (Expenses Payable 2020) treatment** — absorption contra-expense vs accrual+monthly clearing; no automated clearing exists today (F-COST-1/F-GL-2) | Avoids double-counted conversion / overstated liabilities in P&L & BS | CA | Correct financial statements |
+| CFO3 | Confirm §2 **manufacturing default mappings** (not just the trading/yarn §3 slots) are CA-approved before posting | Defaults post today without sign-off | CA | Posting |
+| CFO4 | **Cash-flow statement** method/format (direct vs indirect) for statutory presentation | Statutory reporting correctness | CA | Statutory reporting |
+| CFO5 | **Purchase-debit-note inventory account** (defaults to Chemical 1100) and intercompany control-account mapping populated | Correct inventory relief | CA | Posting of those flows |
+
+These do not change any mapping or policy by themselves; they record decisions the CFO review
+surfaced. Full analysis: `CFO_FINANCIAL_READINESS_REPORT.md`, `CFO_GL_AND_ACCOUNTING_AUDIT.md`,
+`CFO_MANUFACTURING_COST_AUDIT.md`, `CFO_ACTION_PLAN.md`.
