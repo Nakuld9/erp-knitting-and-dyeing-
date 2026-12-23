@@ -6,7 +6,8 @@ from __future__ import annotations
 
 import uuid
 
-from sqlalchemy import Boolean, ForeignKey, String, Table, Uuid, Column
+from sqlalchemy import Boolean, Column, ForeignKey, String, Table, Uuid
+from sqlalchemy import false as sa_false
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import AuditMixin, Base, TimestampMixin
@@ -47,6 +48,11 @@ class Company(AuditMixin, Base):
     currency: Mapped[str] = mapped_column(String(3), default="INR")
     fiscal_year_start_month: Mapped[int] = mapped_column(default=4)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Stage 10 (multi-GSTIN): opt-in. When False (default), the company keeps the single-active-GSTIN
+    # rule. When True, the company may hold multiple active GST registrations. Existing companies
+    # default to False (server_default) so behaviour is unchanged until explicitly enabled.
+    allow_multiple_gstin: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=sa_false())
 
     branches: Mapped[list["Branch"]] = relationship(back_populates="company", cascade="all, delete-orphan")
 

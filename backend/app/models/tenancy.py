@@ -18,9 +18,9 @@ from __future__ import annotations
 
 import enum
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, String, Uuid, UniqueConstraint
+from sqlalchemy import Boolean, Date, DateTime, ForeignKey, String, Uuid, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.types import Money
@@ -62,6 +62,13 @@ class GSTRegistration(AuditMixin, Base):
     legal_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
     is_primary: Mapped[bool] = mapped_column(Boolean, default=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Stage 10 (additive): effective-date window for a registration. Both nullable
+    # (open-ended). A registration applies to a transaction dated D only if
+    # is_active AND (effective_from is None or effective_from <= D) AND
+    # (effective_to is None or D <= effective_to). Multiple active registrations
+    # per company are now permitted (multi-GSTIN).
+    effective_from: Mapped[date | None] = mapped_column(Date, nullable=True)
+    effective_to: Mapped[date | None] = mapped_column(Date, nullable=True)
 
 
 class UserCompanyMembership(AuditMixin, Base):

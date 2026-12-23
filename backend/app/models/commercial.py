@@ -188,6 +188,15 @@ class SalesInvoice(AuditMixin, Base):
     # route); trading invoices set TRADING. Historical rows remain NULL.
     source: Mapped[str | None] = mapped_column(String(16), default="MANUFACTURED")
     factory_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("branches.id"), nullable=True, index=True)
+    # Stage 10 (multi-GSTIN, additive): the SELLING GST registration chosen for
+    # this invoice, plus a SNAPSHOT of its GSTIN/state so a historical invoice
+    # keeps the GSTIN it was raised under even if the registration later changes.
+    # All nullable: legacy/manufactured rows that do not select a registration
+    # fall back to the company's single state_code (backward compatible).
+    gst_registration_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("gst_registrations.id"), nullable=True, index=True)
+    seller_gstin: Mapped[str | None] = mapped_column(String(15), nullable=True)
+    seller_state_code: Mapped[str | None] = mapped_column(String(2), nullable=True)
 
     lines: Mapped[list["SalesInvoiceLine"]] = relationship(
         back_populates="invoice", cascade="all, delete-orphan"

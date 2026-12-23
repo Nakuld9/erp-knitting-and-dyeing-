@@ -25,7 +25,7 @@ _GSTIN_RE = re.compile(r"^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$")
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from decimal import Decimal
 
 from app.core.context import TenantContext, get_tenant_context, _authorized_company_ids
@@ -41,6 +41,7 @@ from app.models.tenancy import (
     UserFactoryMembership,
 )
 from app.services.accounting import consolidation as consol
+from app.services import gst_registration as gstreg
 
 
 def _stringify(obj):
@@ -257,6 +258,8 @@ class GstRegistrationIn(BaseModel):
     legal_name: str | None = None
     branch_id: uuid.UUID | None = None
     is_primary: bool = False
+    effective_from: date | None = None
+    effective_to: date | None = None
 
     @field_validator("gstin")
     @classmethod
@@ -267,6 +270,20 @@ class GstRegistrationIn(BaseModel):
         return v
 
 
+def _reg_dict(g: GSTRegistration) -> dict:
+    return {"id": str(g.id), "company_id": str(g.company_id),
+            "branch_id": str(g.branch_id) if g.branch_id else None, "gstin": g.gstin,
+            "state_code": g.state_code, "legal_name": g.legal_name,
+            "is_primary": g.is_primary, "is_active": g.is_active,
+            "effective_from": g.effective_from.isoformat() if g.effective_from else None,
+            "effective_to": g.effective_to.isoformat() if g.effective_to else None}
+
+
+class GstEffectiveIn(BaseModel):
+    effective_from: date | None = None
+    effective_to: date | None = None
+
+
 @router.get("/api/admin/gst-registrations")
 def list_gst_registrations(company_id: uuid.UUID | None = None, db: Session = Depends(get_db),
                            user: User = Depends(require_permission("master.read"))):
@@ -274,16 +291,26 @@ def list_gst_registrations(company_id: uuid.UUID | None = None, db: Session = De
     if company_id is not None:
         stmt = stmt.where(GSTRegistration.company_id == company_id)
     rows = db.execute(stmt.order_by(GSTRegistration.gstin)).scalars().all()
-    return [{"id": str(g.id), "company_id": str(g.company_id),
-             "branch_id": str(g.branch_id) if g.branch_id else None, "gstin": g.gstin,
-             "state_code": g.state_code, "legal_name": g.legal_name,
-             "is_primary": g.is_primary, "is_active": g.is_active} for g in rows]
+    return [_reg_dict(g) for g in rows]
+
+
+def _owned_registration(db, registration_id, user) -> GSTRegistration:
+    g = db.get(GSTRegistration, registration_id)
+    if g is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "GST registration not found")
+    # Company isolation: an admin may only touch registrations of a company they are authorised
+    # for. An empty authorised set means "any" (superuser) — consistent with _authorized_company_ids.
+    allowed = _authorized_company_ids(db, user)
+    if allowed and g.company_id not in allowed:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Not authorised for this company")
+    return g
 
 
 @router.post("/api/admin/gst-registrations", status_code=status.HTTP_201_CREATED)
 def create_gst_registration(p: GstRegistrationIn, db: Session = Depends(get_db),
                             user: User = Depends(require_permission("admin.manage"))):
-    if db.get(Company, p.company_id) is None:
+    company = db.get(Company, p.company_id)
+    if company is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Company not found")
     if p.branch_id is not None:
         b = db.get(Branch, p.branch_id)
@@ -294,17 +321,21 @@ def create_gst_registration(p: GstRegistrationIn, db: Session = Depends(get_db),
         GSTRegistration.gstin == p.gstin)).scalar_one_or_none()
     if dup is not None:
         raise HTTPException(status.HTTP_409_CONFLICT, "GSTIN already registered for this company")
-    # Current business rule: exactly one ACTIVE GST registration per company.
-    # (The schema supports many; this limits active ones. Deactivate the existing
-    # one first to replace it.)
-    active_exists = db.execute(select(GSTRegistration).where(
-        GSTRegistration.company_id == p.company_id,
-        GSTRegistration.is_active.is_(True))).first()
-    if active_exists is not None:
-        raise HTTPException(
-            status.HTTP_409_CONFLICT,
-            "Company already has an active GST registration (one active GSTIN per "
-            "company). Deactivate the existing registration before adding another.")
+    # Stage 10: multiple active GSTINs per company are OPT-IN via company.allow_multiple_gstin.
+    # Default (flag off) keeps the original "one active GSTIN per company" rule; turn the flag on
+    # (POST .../companies/{id}/allow-multiple-gstin) to register additional active GSTINs.
+    if not company.allow_multiple_gstin:
+        active_exists = db.execute(select(GSTRegistration).where(
+            GSTRegistration.company_id == p.company_id,
+            GSTRegistration.is_active.is_(True))).first()
+        if active_exists is not None:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                "Company already has an active GST registration. Enable multiple GSTINs for this "
+                "company (allow_multiple_gstin) or deactivate the existing registration first.")
+    if p.effective_from and p.effective_to and p.effective_from > p.effective_to:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
+                            "effective_from must be on or before effective_to")
     if p.is_primary:
         for g in db.execute(select(GSTRegistration).where(
                 GSTRegistration.company_id == p.company_id,
@@ -312,10 +343,77 @@ def create_gst_registration(p: GstRegistrationIn, db: Session = Depends(get_db),
             g.is_primary = False
     g = GSTRegistration(company_id=p.company_id, branch_id=p.branch_id, gstin=p.gstin.strip(),
                         state_code=p.state_code, legal_name=p.legal_name,
-                        is_primary=p.is_primary, created_by=user.id)
+                        is_primary=p.is_primary, effective_from=p.effective_from,
+                        effective_to=p.effective_to, created_by=user.id)
     db.add(g)
+    db.flush()
+    gstreg._audit(db, "GST_REGISTRATION_CREATED", g, user.id)
     db.commit()
-    return {"id": str(g.id), "gstin": g.gstin}
+    return _reg_dict(g)
+
+
+class MultiGstinIn(BaseModel):
+    allow: bool
+
+
+@router.post("/api/admin/companies/{company_id}/allow-multiple-gstin")
+def set_allow_multiple_gstin(company_id: uuid.UUID, p: MultiGstinIn, db: Session = Depends(get_db),
+                             user: User = Depends(require_permission("admin.manage"))):
+    """Opt a company in/out of holding multiple active GST registrations (Stage 10). Default off."""
+    company = db.get(Company, company_id)
+    if company is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Company not found")
+    if _authorized_company_ids(db, user) and company_id not in _authorized_company_ids(db, user):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Not authorised for this company")
+    company.allow_multiple_gstin = p.allow
+    db.flush()
+    from app.services.audit import record_audit
+    record_audit(db, action="COMPANY_ALLOW_MULTIPLE_GSTIN", entity="company",
+                 entity_id=str(company_id), actor_id=user.id, company_id=company_id,
+                 detail={"allow_multiple_gstin": p.allow})
+    db.commit()
+    return {"company_id": str(company_id), "allow_multiple_gstin": company.allow_multiple_gstin}
+
+
+@router.post("/api/admin/gst-registrations/{registration_id}/activate")
+def activate_gst_registration(registration_id: uuid.UUID, db: Session = Depends(get_db),
+                              user: User = Depends(require_permission("admin.manage"))):
+    _owned_registration(db, registration_id, user)
+    g = gstreg.set_active(db, registration_id, active=True, actor_id=user.id)
+    db.commit()
+    return _reg_dict(g)
+
+
+@router.post("/api/admin/gst-registrations/{registration_id}/deactivate")
+def deactivate_gst_registration(registration_id: uuid.UUID, db: Session = Depends(get_db),
+                                user: User = Depends(require_permission("admin.manage"))):
+    _owned_registration(db, registration_id, user)
+    g = gstreg.set_active(db, registration_id, active=False, actor_id=user.id)
+    db.commit()
+    return _reg_dict(g)
+
+
+@router.patch("/api/admin/gst-registrations/{registration_id}/effective")
+def set_gst_effective(registration_id: uuid.UUID, p: GstEffectiveIn, db: Session = Depends(get_db),
+                      user: User = Depends(require_permission("admin.manage"))):
+    _owned_registration(db, registration_id, user)
+    try:
+        g = gstreg.set_effective(db, registration_id, effective_from=p.effective_from,
+                                 effective_to=p.effective_to, actor_id=user.id)
+    except gstreg.GstRegistrationError as exc:
+        db.rollback()
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc))
+    db.commit()
+    return _reg_dict(g)
+
+
+@router.post("/api/admin/gst-registrations/{registration_id}/primary")
+def make_gst_primary(registration_id: uuid.UUID, db: Session = Depends(get_db),
+                     user: User = Depends(require_permission("admin.manage"))):
+    _owned_registration(db, registration_id, user)
+    g = gstreg.set_primary(db, registration_id, actor_id=user.id)
+    db.commit()
+    return _reg_dict(g)
 
 
 # --- consolidation (group-level, read-only reporting) -----------------------

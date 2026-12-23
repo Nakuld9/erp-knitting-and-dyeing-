@@ -107,17 +107,42 @@ def test_gstin_format_validated(client, auth_headers, db):
     assert r.status_code == 422  # pydantic validation
 
 
-def test_one_active_gstin_per_company(client, auth_headers, db):
+def test_one_active_gstin_per_company_by_default(client, auth_headers, db):
+    # Stage 10: multi-GSTIN is OPT-IN. By DEFAULT (allow_multiple_gstin off) the original
+    # "one active GSTIN per company" rule still applies.
     company = db.execute(select(Company).where(Company.code == "DEMO")).scalar_one()
     r1 = client.post("/api/admin/gst-registrations",
                      json={"company_id": str(company.id), "gstin": "27AAAAA0000A1Z5", "is_primary": True},
                      headers=auth_headers)
     assert r1.status_code == 201, r1.text
-    # a SECOND active registration (different GSTIN) is rejected for the same company
+    # a SECOND active registration is rejected while the option is off
     r2 = client.post("/api/admin/gst-registrations",
                      json={"company_id": str(company.id), "gstin": "29BBBBB1111B2Z4"},
                      headers=auth_headers)
     assert r2.status_code == 409, r2.text
+
+
+def test_multiple_active_gstins_when_opted_in(client, auth_headers, db):
+    # With allow_multiple_gstin enabled, a company may hold MULTIPLE active GSTINs. A duplicate
+    # GSTIN for the same company is still rejected (uniqueness).
+    company = db.execute(select(Company).where(Company.code == "DEMO")).scalar_one()
+    opt = client.post(f"/api/admin/companies/{company.id}/allow-multiple-gstin",
+                      json={"allow": True}, headers=auth_headers)
+    assert opt.status_code == 200 and opt.json()["allow_multiple_gstin"] is True
+    r1 = client.post("/api/admin/gst-registrations",
+                     json={"company_id": str(company.id), "gstin": "27AAAAA0000A1Z5",
+                           "state_code": "27", "is_primary": True}, headers=auth_headers)
+    r2 = client.post("/api/admin/gst-registrations",
+                     json={"company_id": str(company.id), "gstin": "29BBBBB1111B2Z4",
+                           "state_code": "29"}, headers=auth_headers)
+    assert r1.status_code == 201 and r2.status_code == 201, (r1.text, r2.text)
+    dup = client.post("/api/admin/gst-registrations",
+                      json={"company_id": str(company.id), "gstin": "27AAAAA0000A1Z5"},
+                      headers=auth_headers)
+    assert dup.status_code == 409, dup.text
+    lst = client.get(f"/api/admin/gst-registrations?company_id={company.id}",
+                     headers=auth_headers).json()
+    assert sum(1 for g in lst if g["is_active"]) == 2
 
 
 def test_gst_registration_company_isolation(client, auth_headers, db):

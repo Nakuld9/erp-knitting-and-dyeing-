@@ -27,7 +27,7 @@ from app.models.commercial import (
 )
 from app.models.core import Company
 from app.models.masters import Customer, Supplier, TaxCode
-from app.services.tax import compute_gst
+from app.services.tax import compute_gst, resolve_intra_state
 
 ZERO = quantize(0, MONEY_SCALE)
 _POSTED = [s.value for s in (VoucherStatus.POSTED, VoucherStatus.REVERSED, VoucherStatus.REVERSAL)]
@@ -46,19 +46,29 @@ def _rate_of(tc: TaxCode | None) -> Decimal:
 
 # ------------------------------ registers ----------------------------------
 
-def sales_register(db: Session, company_id: uuid.UUID, date_from: date, date_to: date) -> dict:
+def sales_register(db: Session, company_id: uuid.UUID, date_from: date, date_to: date,
+                   gst_registration_id: uuid.UUID | None = None) -> dict:
+    """Outward-supply register. Stage 10: when ``gst_registration_id`` is given, the register is
+    scoped to that selling GSTIN (GSTIN-wise reporting); omitted, it is the company-wide
+    consolidated register (all GSTINs). The seller state for the intra/inter split uses each
+    invoice's stored ``seller_state_code`` snapshot when present (multi-GSTIN), else the company's
+    state (backward compatible). No GST rate or rule is changed."""
     company = db.get(Company, company_id)
+    inv_stmt = select(SalesInvoice).where(
+        SalesInvoice.company_id == company_id, SalesInvoice.status == DocStatus.POSTED,
+        SalesInvoice.invoice_date >= date_from, SalesInvoice.invoice_date <= date_to,
+    )
+    if gst_registration_id is not None:
+        inv_stmt = inv_stmt.where(SalesInvoice.gst_registration_id == gst_registration_id)
     invoices = db.execute(
-        select(SalesInvoice).where(
-            SalesInvoice.company_id == company_id, SalesInvoice.status == DocStatus.POSTED,
-            SalesInvoice.invoice_date >= date_from, SalesInvoice.invoice_date <= date_to,
-        ).order_by(SalesInvoice.invoice_date, SalesInvoice.number)
-    ).scalars().all()
+        inv_stmt.order_by(SalesInvoice.invoice_date, SalesInvoice.number)).scalars().all()
 
     rows, tot = [], {"taxable": ZERO, "cgst": ZERO, "sgst": ZERO, "igst": ZERO, "total": ZERO}
     for inv in invoices:
         cust = db.get(Customer, inv.customer_id)
-        intra = _intra(company, cust.state_code if cust else None)
+        seller_state = inv.seller_state_code or (company.state_code if company else None)
+        intra = resolve_intra_state(seller_state, cust.state_code if cust else None,
+                                    context="GST sales register")
         tx = {"taxable": ZERO, "cgst": ZERO, "sgst": ZERO, "igst": ZERO}
         for line in inv.lines:
             amount = quantize(Decimal(str(line.qty)) * Decimal(str(line.rate)), MONEY_SCALE)
@@ -68,14 +78,16 @@ def sales_register(db: Session, company_id: uuid.UUID, date_from: date, date_to:
         total = tx["taxable"] + tx["cgst"] + tx["sgst"] + tx["igst"]
         rows.append({"document": inv.number, "date": inv.invoice_date,
                      "party": cust.name if cust else None, "gstin": cust.gstin if cust else None,
-                     "place_of_supply": cust.state_code if cust else None,
+                     "seller_gstin": inv.seller_gstin, "place_of_supply": cust.state_code if cust else None,
                      "supply_type": "INTRA" if intra else "INTER", **tx, "total": total})
         for k in tx:
             tot[k] += tx[k]
         tot["total"] += total
 
-    # Credit notes reduce outward supply (shown as negative rows).
-    notes = db.execute(
+    # Credit notes reduce outward supply (shown as negative rows). Not GSTIN-scoped here (no
+    # registration link on credit notes yet — see Stage 10 doc "deferred"); included only in the
+    # consolidated (unfiltered) register.
+    notes = [] if gst_registration_id is not None else db.execute(
         select(CreditNote).where(
             CreditNote.company_id == company_id, CreditNote.status == DocStatus.POSTED,
             CreditNote.note_date >= date_from, CreditNote.note_date <= date_to,
@@ -101,6 +113,31 @@ def sales_register(db: Session, company_id: uuid.UUID, date_from: date, date_to:
             tot[k] -= tx[k]
         tot["total"] -= total
     return {"date_from": date_from, "date_to": date_to, "rows": rows, "totals": tot}
+
+
+def gstin_summary(db: Session, company_id: uuid.UUID, date_from: date, date_to: date) -> dict:
+    """Company-wise CONSOLIDATED outward-tax summary broken down **per selling GSTIN** (Stage 10).
+
+    One group per active registration (plus an 'UNASSIGNED' group for posted invoices that selected
+    no registration — e.g. legacy/manufactured rows), and a consolidated company total. Read-only;
+    makes no tax-policy decision."""
+    from app.models.tenancy import GSTRegistration
+    regs = db.execute(select(GSTRegistration).where(
+        GSTRegistration.company_id == company_id)).scalars().all()
+    groups = []
+    consolidated = {"taxable": ZERO, "cgst": ZERO, "sgst": ZERO, "igst": ZERO, "total": ZERO}
+    for reg in regs:
+        reg_rep = sales_register(db, company_id, date_from, date_to, gst_registration_id=reg.id)
+        t = reg_rep["totals"]
+        groups.append({"gst_registration_id": str(reg.id), "gstin": reg.gstin,
+                       "state_code": reg.state_code, "is_active": reg.is_active, "totals": t})
+        for k in consolidated:
+            consolidated[k] += t[k]
+    # Invoices with no registration selected (consolidated register minus the per-GSTIN groups):
+    full = sales_register(db, company_id, date_from, date_to)
+    unassigned = {k: full["totals"][k] - consolidated[k] for k in consolidated}
+    return {"date_from": date_from, "date_to": date_to, "by_gstin": groups,
+            "unassigned": unassigned, "company_consolidated": full["totals"]}
 
 
 def purchase_register(db: Session, company_id: uuid.UUID, date_from: date, date_to: date) -> dict:

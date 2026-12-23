@@ -108,6 +108,9 @@ class SalesInvoiceIn(BaseModel):
     number: str
     invoice_date: date
     sales_order_id: uuid.UUID | None = None
+    # Stage 10 (multi-GSTIN): optional selling GST registration for this invoice. Validated for
+    # ownership + active + effective window at posting time; its state drives the intra/inter split.
+    gst_registration_id: uuid.UUID | None = None
     lines: list[SalesLineIn] = Field(min_length=1)
 
 
@@ -123,9 +126,19 @@ def post_sales_invoice(payload: SalesInvoiceIn, db: Session = Depends(get_compan
     for ln in payload.lines:
         require_company_record(db, TaxCode, ln.model_dump().get("tax_code_id"), user.company_id,
                                label="Tax code", optional=True)
+    if payload.gst_registration_id is not None:
+        # Fail-closed validation happens in post_sales_invoice; here we only enforce ownership
+        # so a caller cannot reference another company's registration id.
+        from app.services import gst_registration as gstreg
+        try:
+            gstreg.validate_selection(db, user.company_id, payload.gst_registration_id,
+                                      as_of=payload.invoice_date)
+        except gstreg.GstRegistrationError as exc:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc))
     inv = SalesInvoice(company_id=user.company_id, customer_id=payload.customer_id,
                        number=payload.number, invoice_date=payload.invoice_date,
-                       sales_order_id=payload.sales_order_id, created_by=user.id)
+                       sales_order_id=payload.sales_order_id,
+                       gst_registration_id=payload.gst_registration_id, created_by=user.id)
     for i, ln in enumerate(payload.lines, start=1):
         inv.lines.append(SalesInvoiceLine(line_no=i, **ln.model_dump()))
     db.add(inv)

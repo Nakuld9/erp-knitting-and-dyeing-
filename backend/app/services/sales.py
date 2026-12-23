@@ -26,7 +26,20 @@ def post_sales_invoice(db: Session, invoice: SalesInvoice, *, created_by: uuid.U
     company = db.get(Company, invoice.company_id)
     customer = db.get(Customer, invoice.customer_id)
     from app.services.tax import resolve_intra_state
-    intra = resolve_intra_state(company.state_code, customer.state_code if customer else None,
+
+    # Stage 10 (multi-GSTIN): the SELLER state is the selected registration's state when an
+    # invoice chooses one; otherwise the company's single state (backward compatible). The chosen
+    # GSTIN/state is snapshotted onto the invoice so history is preserved. This does NOT change the
+    # intra/inter RULE (resolve_intra_state) or any GST rate — only which registration is the seller.
+    seller_state = company.state_code
+    if getattr(invoice, "gst_registration_id", None) is not None:
+        from app.services import gst_registration as gstreg
+        reg = gstreg.validate_selection(db, invoice.company_id, invoice.gst_registration_id,
+                                        as_of=invoice.invoice_date)
+        invoice.seller_gstin = reg.gstin
+        invoice.seller_state_code = reg.state_code
+        seller_state = reg.state_code
+    intra = resolve_intra_state(seller_state, customer.state_code if customer else None,
                                 context=f"Sales invoice {invoice.number}")
 
     taxable = MZERO
