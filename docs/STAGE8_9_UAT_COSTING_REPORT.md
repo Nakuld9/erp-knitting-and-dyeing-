@@ -89,7 +89,7 @@ run).
 
 ## 8. Git commit hashes
 
-- Stage 8/9 commit: <<COMMIT>> on `feat/multi-company-production-ready` (pushed).
+- Stage 8/9 commit: 6fc9c87 on `feat/multi-company-production-ready` (pushed).
 
 ## 9. Known limitations
 
