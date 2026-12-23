@@ -199,3 +199,44 @@ expected voucher legs (actual account codes come from the company's CA-approved 
 | 1 | | | | | | | | | Open | | |
 
 Severity guide: **P0** data integrity/security/cannot proceed · **P1** blocks the scenario, workaround hard · **P2** works with workaround · **P3** cosmetic/enhancement.
+
+---
+
+## Annex — Stage 8A developer-executed status (NOT employee acceptance)
+
+No factory employees participated in this session, so the scenarios below are **developer-executed
+UAT preparation** validated by automated tests on isolated test databases. This is **not**
+employee acceptance (E1/E2 in `STAGE8_9_DECISION_REGISTER.md` remain open). "Covered by" names the
+automated suite(s) that exercise the scenario; all named suites are green in the Stage 8/9
+regression (see `STAGE8_9_UAT_COSTING_REPORT.md`).
+
+| # | Scenario | Dev-exec status | Covered by |
+|---|---|---|---|
+| S1 | Yarn purchase & GRN | PASS (dev) | test_e2e_grey_to_dyed_sales, test_stage2_knitting, trading/purchase suites |
+| S2 | Yarn lot & FIFO | PASS (dev) | inventory/FIFO suites, test_e2e |
+| S3 | Direct Yarn Sales | PASS (dev) | test_yarn_sales*, yarn_sales_pg_concurrency |
+| S4 | Internal knitting | PASS (dev) | test_stage2_knitting, test_e2e, test_stage8_9_acceptance |
+| S5 | Outsourced knitting / job work | PASS (dev) | test_jobwork*, custody/receipts |
+| S6 | Greige receipt & roll identity | PASS (dev) | roll identity/genealogy suites, test_e2e |
+| S7 | Internal dyeing | PASS (dev) | test_dyeing_cost, test_dyeing_api, test_e2e |
+| S8 | Outsourced dyeing | PASS (dev) | test_dyeing_cost (JOBWORK mode), jobwork suites |
+| S9 | Distinct dye/finish vendors | PASS (dev) | jobwork billing/custody suites |
+| S10 | Internal finishing | PASS (dev) | test_finishing_transfer, quality suites |
+| S11 | Outsourced finishing | PASS (dev) | jobwork billing + finishing suites |
+| S12 | Vendor custody & partial return | PASS (dev) | test_jobwork_custody, test_jobwork_receipts |
+| S13 | Trading purchase & GRN | PASS (dev) | test_trading_purchase*, trading PG concurrency |
+| S14 | Trading sales & dispatch | PASS (dev) | test_trading_dispatch*, test_trading_sales* |
+| S15 | Trading purchase return (API) | PASS (dev, API) | test_trading_returns*, returns PG concurrency |
+| S16 | Trading sales return (API) | PASS (dev, API) | test_trading_returns* |
+| S17 | Customer invoice & payment | PASS (dev) | accounting/AR suites, test_e2e dispatch→COGS |
+| S18 | Supplier bill & payment | PASS (dev) | accounting/AP suites |
+| S19 | Inventory reconciliation | PASS (dev) | stock/production reconciliation in test_e2e, test_stage8_9_acceptance |
+| S20 | Job-work billing & allocation | PASS (dev) | test_jobwork_billing, test_jobwork_billing_hardening |
+| S21 | GST & ITC reconciliation | PASS (dev) | test_gst*, gst_itc PG concurrency |
+| S22 | Financial reports | PASS (dev) | trial_balance / reports suites |
+| S23 | Opening stock & cutover rehearsal | PASS (dev, rehearsal) | opening P1–P7 suites (no real voucher posted) |
+| S24 | Company/factory access restriction | PASS (dev) | test_tenancy*, test_costing_by_factory, company_db_routing |
+| S25 | Audit-history review | PASS (dev) | test_audit_attribution + audit coverage in domain suites |
+
+**Note on verdict:** "PASS (dev)" means the automated workflow passed; it is not a substitute for
+employee UAT sign-off or CA/finance validation.
