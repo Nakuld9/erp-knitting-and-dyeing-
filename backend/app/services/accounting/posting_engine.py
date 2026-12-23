@@ -32,6 +32,7 @@ from app.models.accounting import (
     VoucherType,
 )
 from app.services import audit as audit_service
+from app.services.accounting import posting_gate
 from app.services.sequences import next_document_number
 
 ZERO = quantize(0, MONEY_SCALE)
@@ -138,9 +139,16 @@ def find_existing(db: Session, company_id: uuid.UUID, posting_reference: str) ->
 def post_voucher(db: Session, req: PostingRequest) -> Voucher:
     """Validate and post a balanced voucher. Idempotent on posting_reference."""
     # --- idempotency: never post the same source event twice ---
+    # (A re-post of an already-posted reference returns the existing voucher and creates
+    # nothing new, so it is allowed regardless of the gate.)
     existing = find_existing(db, req.company_id, req.posting_reference)
     if existing is not None:
         return existing
+
+    # --- CFO control A-1: company posting gate (fail-closed, default OFF) ---
+    # Enforced centrally here so EVERY posting pathway is covered. A new voucher is a new
+    # posting; it is refused unless the company's gate is explicitly enabled.
+    posting_gate.require_posting_enabled(db, req.company_id)
 
     if len(req.lines) < 2:
         raise UnbalancedVoucherError("A voucher needs at least two lines.")
@@ -246,6 +254,10 @@ def reverse_voucher(
         raise PostingError("Voucher to reverse not found.")
     if VoucherStatus(original.status) != VoucherStatus.POSTED:
         raise PostingError("Only POSTED vouchers can be reversed.")
+
+    # --- CFO control A-1: a reversal is a NEW posting, so it is gated too. ---
+    # A company whose posting gate is OFF cannot create reversal entries.
+    posting_gate.require_posting_enabled(db, original.company_id)
 
     rdate = reversal_date or original.voucher_date
     period = resolve_period(db, original.company_id, rdate)

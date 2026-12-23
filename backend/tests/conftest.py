@@ -27,6 +27,27 @@ from app.models.core import Company, User  # noqa: E402
 from app.seed.seed import run_seed  # noqa: E402
 
 
+def pytest_configure(config):
+    config.addinivalue_line(
+        "markers",
+        "real_posting_gate: exercise the real accounting posting gate (do not auto-enable it)",
+    )
+
+
+@pytest.fixture(autouse=True)
+def _auto_enable_posting_gate(request, monkeypatch):
+    """CFO control A-1 makes accounting posting fail-closed (default OFF) per company. The suite
+    posts to many freshly-seeded companies, so — for every test EXCEPT those marked
+    ``real_posting_gate`` — we treat posting as enabled. This is test scaffolding only: it patches
+    the gate check within the test process; production code contains no such bypass, and the
+    ``real_posting_gate`` tests exercise the genuine fail-closed behaviour and the real enable/
+    disable service."""
+    if request.node.get_closest_marker("real_posting_gate"):
+        return
+    from app.services.accounting import posting_gate
+    monkeypatch.setattr(posting_gate, "is_posting_enabled", lambda *a, **k: True)
+
+
 @pytest.fixture()
 def db():
     Base.metadata.drop_all(engine)

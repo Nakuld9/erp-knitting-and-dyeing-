@@ -37,6 +37,7 @@ from app.api.routes import (
     operations,
     orders,
     payroll,
+    posting_gate,
     presales,
     printing,
     quality,
@@ -95,6 +96,7 @@ app.include_router(admin.router)
 app.include_router(assets.router)
 app.include_router(approvals.router)
 app.include_router(accounting_ops.router)
+app.include_router(posting_gate.router)
 app.include_router(einvoice.router)
 app.include_router(ewaybill.router)
 app.include_router(jobwork.router)
@@ -141,6 +143,16 @@ def _hybrid_config_handler(request: Request, exc: HybridConfigError):
     """A disabled process-mode or an incompatible warehouse stage for a NEW
     manufacturing transaction → 422 (a clear, safe validation error)."""
     return JSONResponse(status_code=422, content={"detail": str(exc)})
+
+
+from app.services.accounting.posting_gate import PostingDisabledError  # noqa: E402
+
+
+@app.exception_handler(PostingDisabledError)
+def _posting_disabled_handler(request: Request, exc: PostingDisabledError):
+    """The company's accounting posting gate is OFF (CFO control A-1) → 409, so any workflow
+    that would post a voucher is refused cleanly instead of erroring."""
+    return JSONResponse(status_code=409, content={"detail": str(exc)})
 
 
 @app.get("/health", tags=["system"])

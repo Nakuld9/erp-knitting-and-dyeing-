@@ -47,6 +47,7 @@ from app.models.accounting import (  # noqa: F401
     VoucherType,
 )
 from app.models.audit import AuditLog, DocumentSequence  # noqa: F401
+from app.models.posting_gate import AccountingPostingGate  # noqa: F401
 from app.models.branding import CompanyBranding  # noqa: F401
 from app.models.genealogy import RollGenealogyEdge  # noqa: F401
 from app.models.printing import PrintedDocument  # noqa: F401
