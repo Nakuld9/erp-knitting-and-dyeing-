@@ -145,19 +145,28 @@ def gstin_summary(db: Session, company_id: uuid.UUID, date_from: date, date_to: 
             "unassigned": unassigned, "company_consolidated": full["totals"]}
 
 
-def purchase_register(db: Session, company_id: uuid.UUID, date_from: date, date_to: date) -> dict:
+def purchase_register(db: Session, company_id: uuid.UUID, date_from: date, date_to: date,
+                      gst_registration_id: uuid.UUID | None = None) -> dict:
+    """Inward-supply (ITC) register. Stage 15: when ``gst_registration_id`` is given, scoped to that
+    RECIPIENT GSTIN (recipient-GSTIN-wise reporting); omitted, company-wide consolidated. The
+    recipient state for the intra/inter split uses each GRN's stored ``recipient_state_code`` snapshot
+    (multi-GSTIN) when present, else the company's state (backward compatible). No GST rate/rule
+    changed."""
     company = db.get(Company, company_id)
-    grns = db.execute(
-        select(GoodsReceiptNote).where(
-            GoodsReceiptNote.company_id == company_id, GoodsReceiptNote.status == DocStatus.POSTED,
-            GoodsReceiptNote.grn_date >= date_from, GoodsReceiptNote.grn_date <= date_to,
-        ).order_by(GoodsReceiptNote.grn_date, GoodsReceiptNote.number)
-    ).scalars().all()
+    grn_stmt = select(GoodsReceiptNote).where(
+        GoodsReceiptNote.company_id == company_id, GoodsReceiptNote.status == DocStatus.POSTED,
+        GoodsReceiptNote.grn_date >= date_from, GoodsReceiptNote.grn_date <= date_to,
+    )
+    if gst_registration_id is not None:
+        grn_stmt = grn_stmt.where(GoodsReceiptNote.gst_registration_id == gst_registration_id)
+    grns = db.execute(grn_stmt.order_by(GoodsReceiptNote.grn_date, GoodsReceiptNote.number)).scalars().all()
 
     rows, tot = [], {"taxable": ZERO, "cgst": ZERO, "sgst": ZERO, "igst": ZERO, "total": ZERO}
     for grn in grns:
         sup = db.get(Supplier, grn.supplier_id)
-        intra = _intra(company, sup.state_code if sup else None)
+        recip_state = getattr(grn, "recipient_state_code", None) or (company.state_code if company else None)
+        intra = resolve_intra_state(recip_state, sup.state_code if sup else None,
+                                    context="GST purchase register")
         tx = {"taxable": ZERO, "cgst": ZERO, "sgst": ZERO, "igst": ZERO}
         for line in grn.lines:
             amount = quantize(Decimal(str(line.qty)) * Decimal(str(line.unit_cost)), MONEY_SCALE)
@@ -167,13 +176,14 @@ def purchase_register(db: Session, company_id: uuid.UUID, date_from: date, date_
         total = tx["taxable"] + tx["cgst"] + tx["sgst"] + tx["igst"]
         rows.append({"document": grn.number, "date": grn.grn_date,
                      "party": sup.name if sup else None, "gstin": sup.gstin if sup else None,
+                     "recipient_gstin": getattr(grn, "recipient_gstin", None),
                      "supply_type": "INTRA" if intra else "INTER", **tx, "total": total})
         for k in tx:
             tot[k] += tx[k]
         tot["total"] += total
 
-    # Debit notes (purchase returns) reduce inward supply / ITC.
-    notes = db.execute(
+    # Debit notes (purchase returns) reduce inward supply / ITC. Not GSTIN-scoped (consolidated only).
+    notes = [] if gst_registration_id is not None else db.execute(
         select(DebitNote).where(
             DebitNote.company_id == company_id, DebitNote.status == DocStatus.POSTED,
             DebitNote.note_date >= date_from, DebitNote.note_date <= date_to,
@@ -181,7 +191,9 @@ def purchase_register(db: Session, company_id: uuid.UUID, date_from: date, date_
     ).scalars().all()
     for note in notes:
         sup = db.get(Supplier, note.supplier_id)
-        intra = _intra(company, sup.state_code if sup else None)
+        note_recip_state = getattr(note, "recipient_state_code", None) or (company.state_code if company else None)
+        intra = resolve_intra_state(note_recip_state, sup.state_code if sup else None,
+                                    context="GST purchase register")
         tx = {"taxable": ZERO, "cgst": ZERO, "sgst": ZERO, "igst": ZERO}
         for line in note.lines:
             amount = quantize(Decimal(str(line.cost_value or 0)), MONEY_SCALE)

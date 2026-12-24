@@ -55,33 +55,38 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     bind = op.get_bind()
-    si = _cols(bind, "sales_invoices")
-    idx = {i["name"] for i in sa.inspect(bind).get_indexes("sales_invoices")}
-    # Use batch_alter_table so SQLite rebuilds the table cleanly (it cannot DROP
-    # COLUMN in place, and a dropped indexed/FK column otherwise breaks the rebuild).
-    with op.batch_alter_table("sales_invoices") as batch:
-        if "ix_sales_invoices_gst_registration_id" in idx:
-            batch.drop_index("ix_sales_invoices_gst_registration_id")
-        if bind.dialect.name != "sqlite":
-            try:
-                batch.drop_constraint("fk_sales_invoices_gst_registration", type_="foreignkey")
-            except Exception:
-                pass
-        if "seller_state_code" in si:
-            batch.drop_column("seller_state_code")
-        if "seller_gstin" in si:
-            batch.drop_column("seller_gstin")
-        if "gst_registration_id" in si:
-            batch.drop_column("gst_registration_id")
-
-    greg = _cols(bind, "gst_registrations")
-    with op.batch_alter_table("gst_registrations") as batch:
-        if "effective_to" in greg:
-            batch.drop_column("effective_to")
-        if "effective_from" in greg:
-            batch.drop_column("effective_from")
-
-    comp = _cols(bind, "companies")
-    if "allow_multiple_gstin" in comp:
-        with op.batch_alter_table("companies") as batch:
-            batch.drop_column("allow_multiple_gstin")
+    if bind.dialect.name == "sqlite":
+        # SQLite cannot DROP COLUMN in place; batch_alter_table rebuilds each table. SQLite did not
+        # create a named FK on upgrade, so there is none to drop.
+        si = _cols(bind, "sales_invoices")
+        idx = {i["name"] for i in sa.inspect(bind).get_indexes("sales_invoices")}
+        with op.batch_alter_table("sales_invoices") as batch:
+            if "ix_sales_invoices_gst_registration_id" in idx:
+                batch.drop_index("ix_sales_invoices_gst_registration_id")
+            if "seller_state_code" in si:
+                batch.drop_column("seller_state_code")
+            if "seller_gstin" in si:
+                batch.drop_column("seller_gstin")
+            if "gst_registration_id" in si:
+                batch.drop_column("gst_registration_id")
+        greg = _cols(bind, "gst_registrations")
+        with op.batch_alter_table("gst_registrations") as batch:
+            if "effective_to" in greg:
+                batch.drop_column("effective_to")
+            if "effective_from" in greg:
+                batch.drop_column("effective_from")
+        comp = _cols(bind, "companies")
+        if "allow_multiple_gstin" in comp:
+            with op.batch_alter_table("companies") as batch:
+                batch.drop_column("allow_multiple_gstin")
+    else:
+        # PostgreSQL (and other ALTER-capable dialects): drop directly with IF EXISTS (idempotent).
+        # batch_alter_table defers ops to context exit, defeating try/except guards — hence IF EXISTS.
+        op.execute('ALTER TABLE sales_invoices DROP CONSTRAINT IF EXISTS fk_sales_invoices_gst_registration')
+        op.execute('DROP INDEX IF EXISTS ix_sales_invoices_gst_registration_id')
+        op.execute('ALTER TABLE sales_invoices DROP COLUMN IF EXISTS seller_state_code')
+        op.execute('ALTER TABLE sales_invoices DROP COLUMN IF EXISTS seller_gstin')
+        op.execute('ALTER TABLE sales_invoices DROP COLUMN IF EXISTS gst_registration_id')
+        op.execute('ALTER TABLE gst_registrations DROP COLUMN IF EXISTS effective_to')
+        op.execute('ALTER TABLE gst_registrations DROP COLUMN IF EXISTS effective_from')
+        op.execute('ALTER TABLE companies DROP COLUMN IF EXISTS allow_multiple_gstin')

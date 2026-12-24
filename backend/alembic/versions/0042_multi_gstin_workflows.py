@@ -54,20 +54,28 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     bind = op.get_bind()
+    sqlite = bind.dialect.name == "sqlite"
     for table, (gstin_col, state_col) in _TABLES.items():
-        cols = _cols(bind, table)
-        idx = {i["name"] for i in sa.inspect(bind).get_indexes(table)}
-        with op.batch_alter_table(table) as batch:
-            if f"ix_{table}_gst_registration_id" in idx:
-                batch.drop_index(f"ix_{table}_gst_registration_id")
-            if bind.dialect.name != "sqlite":
-                try:
-                    batch.drop_constraint(f"fk_{table}_gst_registration", type_="foreignkey")
-                except Exception:
-                    pass
-            if state_col in cols:
-                batch.drop_column(state_col)
-            if gstin_col in cols:
-                batch.drop_column(gstin_col)
-            if "gst_registration_id" in cols:
-                batch.drop_column("gst_registration_id")
+        if sqlite:
+            # SQLite cannot DROP COLUMN in place; batch_alter_table rebuilds the table. SQLite did
+            # not create a named FK on upgrade, so there is none to drop.
+            cols = _cols(bind, table)
+            idx = {i["name"] for i in sa.inspect(bind).get_indexes(table)}
+            with op.batch_alter_table(table) as batch:
+                if f"ix_{table}_gst_registration_id" in idx:
+                    batch.drop_index(f"ix_{table}_gst_registration_id")
+                if state_col in cols:
+                    batch.drop_column(state_col)
+                if gstin_col in cols:
+                    batch.drop_column(gstin_col)
+                if "gst_registration_id" in cols:
+                    batch.drop_column("gst_registration_id")
+        else:
+            # PostgreSQL (and other ALTER-capable dialects): drop directly with IF EXISTS so the
+            # downgrade is idempotent. (batch_alter_table defers ops to context exit, which defeats
+            # try/except guards — hence the explicit IF EXISTS here.)
+            op.execute(f'ALTER TABLE {table} DROP CONSTRAINT IF EXISTS fk_{table}_gst_registration')
+            op.execute(f'DROP INDEX IF EXISTS ix_{table}_gst_registration_id')
+            op.execute(f'ALTER TABLE {table} DROP COLUMN IF EXISTS {state_col}')
+            op.execute(f'ALTER TABLE {table} DROP COLUMN IF EXISTS {gstin_col}')
+            op.execute(f'ALTER TABLE {table} DROP COLUMN IF EXISTS gst_registration_id')
