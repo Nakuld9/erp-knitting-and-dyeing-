@@ -1,0 +1,5 @@
+company_code,period_yyyymm,source_module,source_id,production_order_or_dyeing_job,knitting_batch,factory,machine_cost_centre,accrued_amount_2020,settlement_intent(CLEAR/EXPENSE/HOLD/REVERSE),proposed_clearing_account(pending_D2),proposed_variance_account(pending_D4),variance_amount,notes
+# One row per open 2020 accrual. Finance completes; collecting this data changes NO accounting.
+# Leave proposed_clearing_account / proposed_variance_account BLANK until D2 / D4 are approved in writing.
+# Example (illustrative only — not a decision):
+DEMO,202611,bom,<production_order_id>,PO-KNIT-001,BATCH-001,<factory_or_blank_pending_D3>,CC-K01,12000.00,HOLD,,,,awaiting D1/D2

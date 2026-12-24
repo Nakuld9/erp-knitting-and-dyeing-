@@ -1,0 +1,5 @@
+hsn_or_sac,item_code,gst_rate_pct,cgst_pct,sgst_pct,igst_pct,cess_pct,rcm_applicable(Y/N - G4),itc_eligible(Y/N/BLOCKED - G5),exemption(NONE/EXEMPT/NIL/ZERO - G6),effective_from_yyyymmdd,ca_reference,notes
+# CA completes rate + RCM + ITC eligibility + exemption per HSN/SAC or item. The system invents NOTHING (G1/G4/G5/G6).
+# cgst+sgst must equal gst_rate for intra-state; igst equals gst_rate for inter-state.
+# Example (illustrative only — not a decision):
+<hsn>,TF-001,5,2.5,2.5,5,0,N,Y,NONE,20260401,<CA_ref>,awaiting G1/G4/G5/G6

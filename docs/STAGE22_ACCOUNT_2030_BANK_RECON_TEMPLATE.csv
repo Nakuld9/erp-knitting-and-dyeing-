@@ -1,0 +1,5 @@
+company_code,period_yyyymm,employee_code,employee_name,factory(pending_M3),payroll_run_ref,net_payable_2030,advance_loan_recovery(pending_M4),statutory_withheld,amount_paid_bank,bank_reference,payment_date,payment_status(PAID/PARTIAL/FAILED/UNPAID),ageing_bucket,notes
+# One row per (employee, payroll period). Finance completes from payslips + bank statements.
+# Collecting this data changes NO accounting. Leave recovery/statutory treatment BLANK until M4/M8 approved.
+# Example (illustrative only — not a decision):
+DEMO,202611,EMP-001,<name>,<factory_or_blank>,PAY:DEMO:2026-11,25000.00,,0.00,25000.00,<utr_or_blank>,2026-12-05,PAID,0-30,awaiting M1/M2/M5

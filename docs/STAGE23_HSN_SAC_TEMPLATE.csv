@@ -1,0 +1,4 @@
+item_code,item_name,item_type(YARN/GREIGE/FABRIC/TRADING_FABRIC/CHEMICAL/SERVICE),hsn_or_sac,hsn_sac_description,uqc,mapping_source(CA_REF),effective_from_yyyymmdd,notes
+# CA completes HSN (goods) / SAC (services) per item. The system invents NO classification (G2).
+# Example (illustrative only — not a decision):
+TF-001,Cotton Knitted Fabric,TRADING_FABRIC,<hsn>,<desc>,MTR,<CA_ref>,20260401,awaiting G2
