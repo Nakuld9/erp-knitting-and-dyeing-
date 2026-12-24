@@ -145,6 +145,12 @@ class GoodsReceiptNote(AuditMixin, Base):
     supplier_invoice_no: Mapped[str | None] = mapped_column(String(40), nullable=True)
     status: Mapped[DocStatus] = mapped_column(String(12), default=DocStatus.DRAFT)
     posting_reference: Mapped[str | None] = mapped_column(String(120), index=True)
+    # Stage 14 (multi-GSTIN, additive): the RECIPIENT (our) GST registration for this inward supply,
+    # plus an immutable snapshot. All nullable → legacy rows fall back to company.state_code.
+    gst_registration_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("gst_registrations.id"), nullable=True, index=True)
+    recipient_gstin: Mapped[str | None] = mapped_column(String(15), nullable=True)
+    recipient_state_code: Mapped[str | None] = mapped_column(String(2), nullable=True)
 
     lines: Mapped[list["GRNLine"]] = relationship(back_populates="grn", cascade="all, delete-orphan")
 
@@ -282,6 +288,11 @@ class CreditNote(AuditMixin, Base):
     tax_amount: Mapped[object] = mapped_column(Money, default=0)
     total_value: Mapped[object] = mapped_column(Money, default=0)
     posting_reference: Mapped[str | None] = mapped_column(String(120), index=True)
+    # Stage 14 (multi-GSTIN, additive): the SELLER (our) GST registration + immutable snapshot.
+    gst_registration_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("gst_registrations.id"), nullable=True, index=True)
+    seller_gstin: Mapped[str | None] = mapped_column(String(15), nullable=True)
+    seller_state_code: Mapped[str | None] = mapped_column(String(2), nullable=True)
 
     lines: Mapped[list["CreditNoteLine"]] = relationship(
         back_populates="note", cascade="all, delete-orphan"
@@ -320,6 +331,12 @@ class DebitNote(AuditMixin, Base):
     tax_amount: Mapped[object] = mapped_column(Money, default=0)
     total_value: Mapped[object] = mapped_column(Money, default=0)
     posting_reference: Mapped[str | None] = mapped_column(String(120), index=True)
+    # Stage 14 (multi-GSTIN, additive): the RECIPIENT (our) GST registration + immutable snapshot
+    # (a purchase debit note is issued by us to the supplier against an inward supply).
+    gst_registration_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("gst_registrations.id"), nullable=True, index=True)
+    recipient_gstin: Mapped[str | None] = mapped_column(String(15), nullable=True)
+    recipient_state_code: Mapped[str | None] = mapped_column(String(2), nullable=True)
 
     lines: Mapped[list["DebitNoteLine"]] = relationship(
         back_populates="note", cascade="all, delete-orphan"

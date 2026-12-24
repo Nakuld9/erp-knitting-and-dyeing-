@@ -95,7 +95,11 @@ def sales_register(db: Session, company_id: uuid.UUID, date_from: date, date_to:
     ).scalars().all()
     for note in notes:
         cust = db.get(Customer, note.customer_id)
-        intra = _intra(company, cust.state_code if cust else None)
+        # Stage 14: credit notes use their own seller-state snapshot (multi-GSTIN) when present,
+        # else the company's state — consistent with the invoice rows above.
+        note_seller_state = getattr(note, "seller_state_code", None) or (company.state_code if company else None)
+        intra = resolve_intra_state(note_seller_state, cust.state_code if cust else None,
+                                    context="GST sales register")
         tx = {"taxable": ZERO, "cgst": ZERO, "sgst": ZERO, "igst": ZERO}
         for line in note.lines:
             amount = quantize(Decimal(str(line.qty)) * Decimal(str(line.rate)), MONEY_SCALE)
@@ -106,6 +110,7 @@ def sales_register(db: Session, company_id: uuid.UUID, date_from: date, date_to:
         neg = {k: -v for k, v in tx.items()}
         rows.append({"document": note.number, "date": note.note_date,
                      "party": cust.name if cust else None, "gstin": cust.gstin if cust else None,
+                     "seller_gstin": getattr(note, "seller_gstin", None),
                      "place_of_supply": cust.state_code if cust else None,
                      "supply_type": ("INTRA" if intra else "INTER"), "doc_type": "CREDIT_NOTE",
                      **neg, "total": -total})

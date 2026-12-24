@@ -106,11 +106,18 @@ def _lock_row(db: Session, model, obj_id):
 
 def create_yarn_invoice(db: Session, company_id: uuid.UUID, *, customer_id: uuid.UUID, number: str,
                         invoice_date: date, lines: list[dict], factory_id: uuid.UUID | None = None,
+                        gst_registration_id: uuid.UUID | None = None,
                         created_by: uuid.UUID | None = None) -> SalesInvoice:
     """Create a DRAFT yarn invoice from one or more APPROVED yarn dispatch lines.
-    One invoice line per dispatch line. No posting, no stock, no COGS."""
+    One invoice line per dispatch line. No posting, no stock, no COGS.
+
+    Stage 14 (multi-GSTIN): optional selling GST registration, validated fail-closed and stored on the
+    invoice; its state drives the intra/inter split and is snapshotted immutably at posting."""
     if not (number or "").strip():
         raise YarnInvoiceError("Invoice number is required")
+    if gst_registration_id is not None:
+        from app.services import gst_registration as gstreg
+        gstreg.validate_selection(db, company_id, gst_registration_id, as_of=invoice_date)
     if not lines:
         raise YarnInvoiceError("An invoice needs at least one line")
 
@@ -141,7 +148,8 @@ def create_yarn_invoice(db: Session, company_id: uuid.UUID, *, customer_id: uuid
 
     inv = SalesInvoice(company_id=company_id, customer_id=customer_id, number=number.strip(),
                        invoice_date=invoice_date, status=DocStatus.DRAFT, source=YARN_SOURCE,
-                       factory_id=factory_id, taxable_value=MZERO, tax_amount=MZERO,
+                       factory_id=factory_id, gst_registration_id=gst_registration_id,
+                       taxable_value=MZERO, tax_amount=MZERO,
                        total_value=MZERO, created_by=created_by)
     db.add(inv)
     db.flush()
@@ -334,8 +342,15 @@ def post_yarn_invoice(db: Session, company_id: uuid.UUID, invoice_id: uuid.UUID,
     customer = db.get(Customer, inv.customer_id)
     if customer is None or customer.company_id != company_id:
         raise YarnInvoiceError("Customer is not in the active company")
+    # Stage 14 (multi-GSTIN): seller state from the selected registration (snapshotted immutably)
+    # when chosen, else the company's single state (backward compatible).
+    from app.services import gst_registration as gstreg
+    seller_state, gstin_s, state_s = gstreg.resolve_own_state(
+        db, company_id, inv.gst_registration_id, as_of=inv.invoice_date,
+        default_state=company.state_code if company else None)
+    inv.seller_gstin, inv.seller_state_code = gstin_s, state_s
     try:
-        intra = resolve_intra_state(company.state_code, customer.state_code,
+        intra = resolve_intra_state(seller_state, customer.state_code,
                                     context=f"Yarn invoice {inv.number}")
     except GstStateError as exc:
         raise YarnInvoicePostingBlocked(str(exc))

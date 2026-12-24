@@ -72,6 +72,22 @@ def validate_selection(db: Session, company_id: uuid.UUID, registration_id: uuid
     return reg
 
 
+def resolve_own_state(db: Session, company_id: uuid.UUID, registration_id: uuid.UUID | None, *,
+                      as_of: date | None, default_state: str | None) -> tuple:
+    """Stage 14 shared helper for document GSTIN selection. Returns
+    ``(own_state, gstin_snapshot, state_snapshot)``.
+
+    * No registration selected → ``(default_state, None, None)`` — backward compatible: the document
+      falls back to the company's single state and snapshots nothing.
+    * A registration selected → validated fail-closed (ownership + active + effective on ``as_of``)
+      and its ``(state_code, gstin, state_code)`` returned, to be snapshotted immutably on the doc.
+    """
+    if registration_id is None:
+        return default_state, None, None
+    reg = validate_selection(db, company_id, registration_id, as_of=as_of)
+    return reg.state_code, reg.gstin, reg.state_code
+
+
 def primary_registration(db: Session, company_id: uuid.UUID,
                          as_of: date | None = None) -> GSTRegistration | None:
     for r in active_registrations(db, company_id, as_of):

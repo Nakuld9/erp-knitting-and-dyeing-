@@ -236,11 +236,15 @@ def create_trading_grn(db: Session, company_id: uuid.UUID, *, supplier_id: uuid.
                        grn_date: date, supplier_invoice_no: str, lines: list[dict],
                        supplier_invoice_date: date | None = None,
                        purchase_order_id: uuid.UUID | None = None, factory_id: uuid.UUID | None = None,
+                       gst_registration_id: uuid.UUID | None = None,
                        remarks: str | None = None, over_receive_authorized: bool = False,
                        over_receive_reason: str | None = None, authorized_by: uuid.UUID | None = None,
                        created_by: uuid.UUID | None = None) -> TradingGRN:
     """Create a DRAFT trading GRN for either route. Computes and freezes GST; does
-    NOT create stock (only approval does)."""
+    NOT create stock (only approval does).
+
+    Stage 14 (multi-GSTIN): optional RECIPIENT (our) GST registration, validated fail-closed; its
+    state drives the intra/inter split (frozen here) and is snapshotted immutably on the GRN."""
     if not (number or "").strip():
         raise TradingPurchaseError("GRN number is required")
     inv = _norm_invoice(supplier_invoice_no)
@@ -270,13 +274,21 @@ def create_trading_grn(db: Session, company_id: uuid.UUID, *, supplier_id: uuid.
         if factory_id is not None and po.factory_id is not None and po.factory_id != factory_id:
             raise TradingPurchaseError("GRN factory does not match the purchase order factory")
 
-    intra = _intra(db, company_id, supplier)
+    company = db.get(Company, company_id)
+    from app.services import gst_registration as gstreg
+    own_state, gstin_s, state_s = gstreg.resolve_own_state(
+        db, company_id, gst_registration_id, as_of=grn_date,
+        default_state=company.state_code if company else None)
+    intra = resolve_intra_state(own_state, supplier.state_code if supplier else None,
+                                context="Trading purchase")
     source = TradingGRNSource.PO.value if po is not None else TradingGRNSource.DIRECT.value
 
     grn = TradingGRN(
         company_id=company_id, supplier_id=supplier_id, factory_id=factory_id,
         purchase_order_id=purchase_order_id, source_type=source, number=number.strip(),
         grn_date=grn_date, supplier_invoice_no=inv, supplier_invoice_date=supplier_invoice_date,
+        gst_registration_id=gst_registration_id, recipient_gstin=gstin_s,
+        recipient_state_code=state_s,
         status=TradingGRNStatus.DRAFT.value, remarks=remarks, created_by=created_by)
     db.add(grn)
     db.flush()

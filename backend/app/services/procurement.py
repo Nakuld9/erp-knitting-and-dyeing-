@@ -34,7 +34,16 @@ def post_chemical_grn(db: Session, grn: GoodsReceiptNote, *, created_by: uuid.UU
 
     company = db.get(Company, grn.company_id)
     supplier = db.get(Supplier, grn.supplier_id)
-    intra = _intra_state(company, supplier)
+    # Stage 14 (multi-GSTIN): recipient (our) state from the selected registration when chosen, else
+    # the company's single state (backward compatible). Validated fail-closed; snapshot is immutable.
+    from app.services import gst_registration as gstreg
+    from app.services.tax import resolve_intra_state
+    own_state, gstin_s, state_s = gstreg.resolve_own_state(
+        db, grn.company_id, grn.gst_registration_id, as_of=grn.grn_date,
+        default_state=company.state_code if company else None)
+    grn.recipient_gstin, grn.recipient_state_code = gstin_s, state_s
+    intra = resolve_intra_state(own_state, supplier.state_code if supplier else None,
+                                context=f"Chemical GRN {grn.number}")
 
     debits_by_account: dict[str, Decimal] = defaultdict(lambda: quantize(0, MONEY_SCALE))
     cgst = sgst = igst = quantize(0, MONEY_SCALE)

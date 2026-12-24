@@ -48,7 +48,16 @@ def post_sales_credit_note(db: Session, note: CreditNote, *, created_by: uuid.UU
 
     company = db.get(Company, note.company_id)
     customer = db.get(Customer, note.customer_id)
-    intra = _intra(company, customer.state_code if customer else None)
+    # Stage 14 (multi-GSTIN): seller (our) state from the selected registration when chosen, else the
+    # company's single state (backward compatible). Validated fail-closed; snapshot is immutable.
+    from app.services import gst_registration as gstreg
+    from app.services.tax import resolve_intra_state
+    own_state, gstin_s, state_s = gstreg.resolve_own_state(
+        db, note.company_id, note.gst_registration_id, as_of=note.note_date,
+        default_state=company.state_code if company else None)
+    note.seller_gstin, note.seller_state_code = gstin_s, state_s
+    intra = resolve_intra_state(own_state, customer.state_code if customer else None,
+                                context=f"Credit note {note.number}")
 
     taxable = MZERO
     cgst = sgst = igst = MZERO
@@ -163,7 +172,16 @@ def post_purchase_debit_note(db: Session, note: DebitNote, *, created_by: uuid.U
 
     company = db.get(Company, note.company_id)
     supplier = db.get(Supplier, note.supplier_id)
-    intra = _intra(company, supplier.state_code if supplier else None)
+    # Stage 14 (multi-GSTIN): recipient (our) state from the selected registration when chosen, else
+    # the company's single state (backward compatible). Validated fail-closed; snapshot is immutable.
+    from app.services import gst_registration as gstreg
+    from app.services.tax import resolve_intra_state
+    own_state, gstin_s, state_s = gstreg.resolve_own_state(
+        db, note.company_id, note.gst_registration_id, as_of=note.note_date,
+        default_state=company.state_code if company else None)
+    note.recipient_gstin, note.recipient_state_code = gstin_s, state_s
+    intra = resolve_intra_state(own_state, supplier.state_code if supplier else None,
+                                context=f"Debit note {note.number}")
 
     credits_by_account: dict[str, Decimal] = defaultdict(lambda: MZERO)
     cgst = sgst = igst = MZERO

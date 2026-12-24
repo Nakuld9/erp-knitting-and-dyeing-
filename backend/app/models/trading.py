@@ -176,6 +176,11 @@ class TradingGRN(AuditMixin, Base):
     taxable_value: Mapped[object] = mapped_column(Money, default=0)
     tax_amount: Mapped[object] = mapped_column(Money, default=0)
     total_value: Mapped[object] = mapped_column(Money, default=0)
+    # Stage 14 (multi-GSTIN, additive): RECIPIENT (our) GST registration + immutable snapshot.
+    gst_registration_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("gst_registrations.id"), nullable=True, index=True)
+    recipient_gstin: Mapped[str | None] = mapped_column(String(15), nullable=True)
+    recipient_state_code: Mapped[str | None] = mapped_column(String(2), nullable=True)
 
     submitted_by: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
     submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
